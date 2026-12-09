@@ -34,7 +34,7 @@
   function done(res) {
     REC = res.rec; OPEN();
     const u = (res.updated || "").split(" "), d = (u[0] || "").split("-").reverse().slice(0, 2).join("/");
-    const b = document.createElement("div"); b.id = "jlRo"; b.textContent = "Lecture seule · mis à jour le " + d + " à " + (u[1] || "").replace(":", "h"); document.body.appendChild(b);
+    window.JL_UPDATED = d + " à " + (u[1] || "").replace(":", "h");
     const L = document.getElementById("jlLock"); if (L) { L.classList.add("out"); setTimeout(() => L.remove(), 500); }
   }
   document.addEventListener("DOMContentLoaded", async () => {
