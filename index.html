@@ -17,12 +17,15 @@
   };
   document.addEventListener("error", e => { const t = e.target; if (t && t.tagName === "IMG" && /\/(api|img|media)\//.test(t.src || "")) t.style.display = "none"; }, true);
   const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
-  async function unlock(code) {
+  const ub64 = s => b64(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4));
+  async function unlock(code, rawKey) {
     const r = await of("data.json?t=" + Date.now(), {cache: "no-store"});
     if (!r.ok) throw new Error(r.status === 404 ? "Ton journal n'est pas encore en ligne. Réessaie dans 1 minute." : "Connexion impossible (" + r.status + ")");
     const j = await r.json();
-    const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(code), "PBKDF2", false, ["deriveKey"]);
-    const key = await crypto.subtle.deriveKey({name: "PBKDF2", salt: b64(j.salt), iterations: j.iter, hash: "SHA-256"}, base, {name: "AES-GCM", length: 256}, false, ["decrypt"]);
+    let key;
+    if (rawKey) key = await crypto.subtle.importKey("raw", ub64(rawKey), {name: "AES-GCM"}, false, ["decrypt"]);
+    else { const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(code), "PBKDF2", false, ["deriveKey"]);
+      key = await crypto.subtle.deriveKey({name: "PBKDF2", salt: b64(j.salt), iterations: j.iter, hash: "SHA-256"}, base, {name: "AES-GCM", length: 256}, false, ["decrypt"]); }
     let plain; try { plain = await crypto.subtle.decrypt({name: "AES-GCM", iv: b64(j.iv)}, key, b64(j.data)); } catch (e) { throw new Error("Code incorrect"); }
     const txt = await new Response(new Blob([plain]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
     return {rec: JSON.parse(txt), updated: j.updated};
@@ -45,6 +48,12 @@
       try { const res = await unlock(code); try { if (document.getElementById("jlKeep").checked) localStorage.setItem("jl_cloud_code", code); } catch (e) {} done(res); }
       catch (e) { er.textContent = e.message; try { localStorage.removeItem("jl_cloud_code"); } catch (x) {} } };
     L.querySelector("form").onsubmit = e => { e.preventDefault(); go(document.getElementById("jlCode").value); };
+    const hk = (location.hash.match(/k=([\w-]+)/) || [])[1];
+    let sk = ""; try { sk = localStorage.getItem("jl_cloud_key") || ""; } catch (e) {}
+    const rk = hk || sk;
+    if (rk) { const er = document.getElementById("jlErr"); er.textContent = "Ouverture…";
+      try { const res = await unlock("", rk); try { localStorage.setItem("jl_cloud_key", rk); } catch (e) {} done(res); return; }
+      catch (e) { er.textContent = ""; try { localStorage.removeItem("jl_cloud_key"); } catch (x) {} } }
     const saved = lk(); if (saved) go(saved);
   });
 })();
@@ -312,6 +321,7 @@ button:disabled{opacity:.6;cursor:wait}
 .rvf textarea{width:100%;min-height:118px;resize:vertical;font:400 14px/1.5 var(--sans);border-radius:12px;padding:12px 14px;margin:0}
 .rvsc{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:14px}.rvn{display:flex;gap:5px;flex-wrap:wrap}
 .rvn button{width:34px;height:34px;padding:0!important;border-radius:10px!important;font-size:13px!important}.rvn button.on{background:var(--text)!important;color:var(--bg)!important;border-color:var(--text)!important}
+.clq{display:flex;gap:20px;align-items:flex-start;flex-wrap:wrap;margin:4px 0 12px}.clqr{width:180px;height:180px;background:#fff;border-radius:14px;padding:8px;flex:none}.clqr svg{width:100%;height:100%;display:block}
 .sesg{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
 .sesc{border:1px solid var(--line);border-radius:14px;padding:14px 16px;background:var(--tint)}
 .sesc .sh{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px}.sesc .sh b{font-size:15px}
@@ -3238,8 +3248,11 @@ async function cloudPanel() {
   const draw = () => {
     box.innerHTML = C.enabled ? `<div class="ph"><h2>Accès <em>partout</em></h2><span class="muted">${C.pushing ? "envoi…" : C.error ? "⚠ problème" : "● en ligne"}</span></div>
       <p class="small muted" style="margin:0 0 14px">Ton journal est copié en ligne, chiffré avec ton code, dès que tu notes quelque chose. Sur ton téléphone tu le vois même PC éteint, en 4G ou ailleurs. En lecture seule : tu notes tes trades sur le PC.</p>
-      <div class="slab">Sur ton téléphone, ouvre Safari et tape</div><div class="phbig" style="word-break:break-all">${esc(C.url)}</div>
-      <ol class="small muted"><li>Entre ton code d'accès en ligne.</li><li>iPhone : Partager ↑ puis <b>« Sur l'écran d'accueil »</b>. Android : ⋮ puis <b>« Ajouter à l'écran d'accueil »</b>.</li><li>La toute première fois, GitHub peut mettre 1 à 3 minutes avant que l'adresse marche.</li></ol>
+      <div class="clq"><div id="clQr" class="clqr" aria-label="QR code de ton lien"></div><div>
+        <div class="slab">Sans code : scanne ce QR code avec l'appareil photo de ton téléphone</div>
+        <ol class="small muted" style="margin:6px 0 10px"><li>Ton journal s'ouvre directement, sans taper de code.</li><li>iPhone : Partager ↑ puis <b>« Sur l'écran d'accueil »</b>. Android : ⋮ puis <b>« Ajouter à l'écran d'accueil »</b>.</li><li>Ce lien contient ta clé : ne l'envoie qu'à toi-même.</li></ol>
+        <div class="btns"><button id="clCopy">⧉ Copier le lien sans code</button></div>
+        <div class="small faint" style="margin-top:8px">Avec code : ${esc(C.url)}</div></div></div>
       <div class="small muted" style="margin:10px 0">Dernière mise à jour : <b>${dfmt(C.last_push)}</b> · compte GitHub <b>${esc(C.login)}</b></div>
       ${C.error ? `<div class="small neg" style="margin-bottom:10px">${esc(C.error)}</div>` : ""}
       <div class="btns"><button id="clPush">↻ Mettre à jour maintenant</button><button id="clOff">Désactiver</button></div><div class="small neg" id="clErr" style="margin-top:8px"></div>`
@@ -3263,6 +3276,9 @@ async function cloudPanel() {
       $("clGo").disabled = true; err(""); $("clGo").textContent = "Connexion… (jusqu'à 1 min)";
       try { C = await api("/api/cloud", {method: "POST", body: JSON.stringify({action: "connect", token: tok, code})}); draw(); }
       catch (e) { err(e.message); $("clGo").disabled = false; $("clGo").textContent = "Connecter"; } };
+    if ($("clQr") && C.link) { const mk = () => { try { const q = qrcode(0, "M"); q.addData(C.link); q.make(); $("clQr").innerHTML = q.createSvgTag({cellSize: 4, margin: 2, scalable: true}); } catch (e) {} };
+      if (window.qrcode) mk(); else { const sc = document.createElement("script"); sc.src = "/static/qrcode.js"; sc.onload = mk; document.head.appendChild(sc); } }
+    if ($("clCopy")) $("clCopy").onclick = async () => { try { await navigator.clipboard.writeText(C.link); $("clCopy").textContent = "✓ Lien copié"; } catch (e) { err("Copie impossible"); } };
     if ($("clPush")) $("clPush").onclick = async () => { try { C = await api("/api/cloud", {method: "POST", body: JSON.stringify({action: "push"})}); draw(); setTimeout(async () => { try { C = await api("/api/cloud"); if ($("cloudP")) draw(); } catch (e) {} }, 6000); } catch (e) { err(e.message); } };
     if ($("clOff")) $("clOff").onclick = async () => { try { C = await api("/api/cloud", {method: "POST", body: JSON.stringify({action: "disconnect"})}); draw(); } catch (e) { err(e.message); } };
   };
